@@ -9,21 +9,36 @@ A paper-trading training desk for young investors learning judgment: write reaso
 
 ## Quickstart
 
-Python 3.10+; no third-party Python dependencies:
+Python 3.10+; no third-party Python dependencies. From the **repository root**:
+
+```bash
+python3 run.py
+```
+
+Open `http://127.0.0.1:8000`. Options: `python3 run.py --host 127.0.0.1 --port 8000 --open` (see `python3 run.py --help`).
+
+Market data, search, backtests, and the paper portfolio work without model keys. Copy [`.env.example`](./.env.example) for the full list of supported environment variables (leave secrets empty in git).
+
+Equivalent classic entry (still supported):
 
 ```bash
 cd astock-desk
 python3 server.py
 ```
 
-Open `http://127.0.0.1:8000`. Market data, search, backtests, and the paper portfolio work without model keys.
-
 Optional AI features:
 
 ```bash
 export DEEPSEEK_API_KEY="..."
 export STEP_API_KEY="..."
-python3 server.py
+python3 run.py
+```
+
+Docker (unchanged):
+
+```bash
+docker build -t astock-ai-desk .
+docker run --rm -p 8000:8000 astock-ai-desk
 ```
 
 ## Core features
@@ -41,18 +56,21 @@ Application code lives under `astock-desk/` (see also [`astock-desk/README.md`](
 
 | Path | Role |
 | --- | --- |
+| `run.py` | root one-command launcher |
+| `.env.example` | env var template (no real secrets) |
 | `astock-desk/server.py` | stdlib HTTP API + SSE |
 | `astock-desk/lib/` | market, backtest, LLM, agents, portfolio |
 | `astock-desk/web/` | native HTML/CSS/JS UI |
 | `astock-desk/scripts/build_snapshot.py` | classroom snapshot builder |
 | `Dockerfile` | deploys `astock-desk/` contents |
+| `.github/workflows/ci.yml` | unittest on Python 3.10 / 3.12 / 3.13 |
 
 ## Boundaries
 
 - Education and simulation only — not investment advice; quotes and model output can be wrong.
 - Never write API keys into source. `GET /api/diag` checks connectivity without returning key fragments.
 - Not a matching engine: fills use the current quote; no slippage, limit-up queue, or T+1 realism.
-- Optional env overrides: `DEEPSEEK_MODEL_FAST`, `DEEPSEEK_MODEL_STRONG`, `STEP_MODEL_BACKUP`, `STEP_MODEL_TTS`, `ASTOCK_DATA_DIR`.
+- Optional env overrides: `DEEPSEEK_MODEL_FAST`, `DEEPSEEK_MODEL_STRONG`, `STEP_MODEL_BACKUP`, `STEP_MODEL_TTS`, `ASTOCK_DATA_DIR`, `HOST`, `PORT` (see `.env.example`).
 
 ## License
 

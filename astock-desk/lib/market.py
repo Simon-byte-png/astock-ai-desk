@@ -8,7 +8,8 @@ import urllib.request, urllib.parse, json, ssl, re, time, datetime, os
 
 
 def _beijing_now():
-    return datetime.datetime.utcnow() + datetime.timedelta(hours=8)
+    # 等价于旧版 utcnow()+8h，避免 Python 3.12+ datetime.utcnow() 弃用警告
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=8)
 
 _CTX = ssl.create_default_context()
 _CTX.check_hostname = False

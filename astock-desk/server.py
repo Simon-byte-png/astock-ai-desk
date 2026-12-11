@@ -4,6 +4,7 @@ import json
 import os
 import queue
 import secrets
+import sys
 import threading
 import time
 from http.cookies import SimpleCookie
@@ -197,11 +198,23 @@ class Handler(BaseHTTPRequestHandler):
         from lib import llm
         result = {"providers": llm.provider_status()}
         started = time.time()
-        try:
-            sample = llm.chat("你是连通性测试器", "只回复：正常", max_tokens=40)
-            result.update({"ok": True, "sample": sample[:40]})
-        except Exception as exc:
-            result.update({"ok": False, "error": str(exc)})
+        status = result["providers"]
+        # 无 Key 时直接返回结构化诊断，避免抛出未捕获异常或误触外网
+        if not status["primary"]["configured"] and not status["backup"]["configured"]:
+            result.update({
+                "ok": False,
+                "error": (
+                    "未配置 DEEPSEEK_API_KEY 或 STEP_API_KEY；"
+                    "行情、模拟盘和回测仍可使用，AI 功能暂不可用"
+                ),
+                "offline_features_ok": True,
+            })
+        else:
+            try:
+                sample = llm.chat("你是连通性测试器", "只回复：正常", max_tokens=40)
+                result.update({"ok": True, "sample": sample[:40]})
+            except Exception as exc:
+                result.update({"ok": False, "error": str(exc)})
         result["ms"] = int((time.time() - started) * 1000)
         return self._json(result)
 
@@ -371,7 +384,20 @@ def _llm_host():
 
 
 def main():
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    try:
+        server = ThreadingHTTPServer((HOST, PORT), Handler)
+    except OSError as exc:
+        print(
+            f"无法绑定 {HOST}:{PORT}：{exc}",
+            file=sys.stderr,
+        )
+        print(
+            "端口可能已被占用。请换端口后重试，例如：\n"
+            "  python3 run.py --port 8001\n"
+            "  或  PORT=8001 python3 server.py",
+            file=sys.stderr,
+        )
+        raise SystemExit(1) from exc
     print(f"躬行 Praxis 运行在 http://{HOST}:{PORT} · LLM {_llm_host()}")
     server.serve_forever()
 

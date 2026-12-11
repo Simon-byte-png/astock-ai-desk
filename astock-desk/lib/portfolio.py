@@ -5,7 +5,7 @@ import os
 import sqlite3
 import threading
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from . import market
 
@@ -18,7 +18,13 @@ _INITIALIZED = False
 
 
 def _now():
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    # 与旧版 utcnow().isoformat() + "Z" 保持相同的 naive UTC + Z 后缀格式
+    return (
+        datetime.now(timezone.utc)
+        .replace(microsecond=0, tzinfo=None)
+        .isoformat()
+        + "Z"
+    )
 
 
 def _connect():

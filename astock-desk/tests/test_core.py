@@ -1,13 +1,31 @@
+import json
 import os
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
+import warnings
+from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 APP_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_ROOT = os.path.dirname(APP_ROOT)
 sys.path.insert(0, APP_ROOT)
 
-from lib import agents, llm, portfolio  # noqa: E402
+from lib import agents, backtest, llm, market, portfolio  # noqa: E402
+import server  # noqa: E402
+
+
+def _localhost_json(url, timeout=5):
+    """对 127.0.0.1 发请求时强制绕过 HTTP(S)_PROXY，避免本机代理干扰。"""
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=timeout) as resp:
+        body = resp.read().decode("utf-8")
+        return resp.status, json.loads(body)
 
 
 class GateCheckTests(unittest.TestCase):
@@ -70,6 +88,19 @@ class PortfolioTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "100股"):
                 portfolio.place_order(self.user_id, "600519", "buy", 1, {}, "")
 
+    def test_now_uses_z_suffix_without_utcnow_warning(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            stamp = portfolio._now()
+        self.assertTrue(stamp.endswith("Z"))
+        self.assertRegex(stamp, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        deprecations = [
+            w for w in caught
+            if issubclass(w.category, DeprecationWarning)
+            and "utcnow" in str(w.message).lower()
+        ]
+        self.assertEqual(deprecations, [])
+
 
 class LlmFallbackTests(unittest.TestCase):
     def test_primary_failure_falls_back_to_step(self):
@@ -93,6 +124,91 @@ class LlmFallbackTests(unittest.TestCase):
         status = str(llm.provider_status())
         self.assertNotIn("api_key", status.lower())
         self.assertNotIn("token", status.lower())
+
+
+class SnapshotAndBacktestTests(unittest.TestCase):
+    def test_classroom_snapshot_fallback_when_offline(self):
+        with patch.object(market, "_get", return_value=None):
+            quote = market.quote("600519")
+        self.assertIsInstance(quote, dict)
+        self.assertTrue(quote.get("classroom_mode"))
+        self.assertEqual(quote.get("code"), "600519")
+        self.assertGreater(float(quote.get("price") or 0), 0)
+
+    def test_backtest_works_from_snapshot_klines(self):
+        with patch.object(market, "_get", return_value=None):
+            result = backtest.backtest("601318", "ma")
+        self.assertNotIn("error", result)
+        self.assertEqual(result["code"], "601318")
+        self.assertIn("metrics", result)
+        self.assertIn("total_return_pct", result["metrics"])
+        self.assertGreaterEqual(result["bars"], 40)
+
+
+class RunEntrypointTests(unittest.TestCase):
+    def test_run_py_help(self):
+        script = os.path.join(REPO_ROOT, "run.py")
+        completed = subprocess.run(
+            [sys.executable, script, "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        combined = completed.stdout + completed.stderr
+        self.assertIn("--host", combined)
+        self.assertIn("--port", combined)
+        self.assertIn("--open", combined)
+
+
+class ApiEndpointTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls._port = cls._httpd.server_address[1]
+        cls._thread = threading.Thread(target=cls._httpd.serve_forever, daemon=True)
+        cls._thread.start()
+        cls._base = f"http://127.0.0.1:{cls._port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._httpd.shutdown()
+        cls._httpd.server_close()
+
+    def test_diag_returns_json_without_keys(self):
+        with patch.object(llm, "DEEPSEEK_KEY", ""), patch.object(llm, "STEP_KEY", ""), \
+                patch.dict(llm.PROVIDERS, {
+                    "deepseek": {"base": llm.DEEPSEEK_BASE, "key": ""},
+                    "step": {"base": llm.STEP_BASE, "key": ""},
+                }, clear=False):
+            # provider_status 读模块级 KEY；同步清空以保证诊断走离线分支
+            status, payload = _localhost_json(f"{self._base}/api/diag")
+        self.assertEqual(status, 200)
+        self.assertIn("providers", payload)
+        self.assertFalse(payload.get("ok"))
+        self.assertTrue(payload.get("offline_features_ok"))
+        self.assertNotIn("sk-", json.dumps(payload))
+
+    def test_health_and_backtest_endpoints(self):
+        status, health = _localhost_json(f"{self._base}/health")
+        self.assertEqual(status, 200)
+        self.assertTrue(health.get("ok"))
+
+        with patch.object(market, "_get", return_value=None):
+            status, payload = _localhost_json(
+                f"{self._base}/api/backtest?code=601318&strategy=ma"
+            )
+        self.assertEqual(status, 200)
+        self.assertNotIn("error", payload)
+        self.assertEqual(payload.get("strategy"), "ma")
+        self.assertIn("metrics", payload)
+
+    def test_quote_falls_back_to_classroom_snapshot(self):
+        with patch.object(market, "_get", return_value=None):
+            status, payload = _localhost_json(f"{self._base}/api/quote?code=600519")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["quote"]["code"], "600519")
+        self.assertTrue(payload["quote"].get("classroom_mode"))
 
 
 if __name__ == "__main__":
