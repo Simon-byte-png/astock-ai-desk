@@ -7,6 +7,8 @@ English | [简体中文](./README_CN.md)
 
 A paper-trading training desk for young investors learning judgment: write reasons, seek counter-evidence, simulate decisions, and review cognitive habits — without connecting to a broker or placing real orders.
 
+![Praxis Paper-Trading Desk Preview](./docs/assets/preview-desk.png)
+
 ## Quickstart
 
 Python 3.10+; no third-party Python dependencies. From the **repository root**:
